@@ -1,13 +1,28 @@
 import { useState, useRef } from "react";
-import { Upload, FileText, Eye, AlertTriangle, Clipboard, Trash2 } from "lucide-react";
-import { runOcr } from "../services/ocrService";
+import {
+  Upload,
+  FileText,
+  Eye,
+  AlertTriangle,
+  CheckCircle2,
+  XCircle,
+  Clipboard,
+  Trash2,
+} from "lucide-react";
+import {
+  runOcr,
+  type AadhaarOcrData,
+  type AadhaarValidationResult,
+} from "../services/ocrService";
 
 export default function OcrPage() {
   const [frontImage, setFrontImage] = useState<File | null>(null);
   const [backImage, setBackImage] = useState<File | null>(null);
   const [previewFront, setPreviewFront] = useState<string | null>(null);
   const [previewBack, setPreviewBack] = useState<string | null>(null);
-  const [ocrData, setOcrData] = useState<Record<string, any> | null>(null);
+  const [ocrData, setOcrData] = useState<AadhaarOcrData | null>(null);
+  const [validation, setValidation] = useState<AadhaarValidationResult | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   // UI copy feedback
@@ -38,6 +53,8 @@ export default function OcrPage() {
       setPreviewBack(URL.createObjectURL(file));
     }
 
+    setErrorMsg(null);
+    setValidation(null);
     e.currentTarget.value = "";
   };
 
@@ -48,17 +65,25 @@ export default function OcrPage() {
     }
     try {
       setLoading(true);
-      const data = await runOcr(frontImage, backImage);
-      setOcrData(data);
+      setErrorMsg(null);
+      const res = await runOcr(frontImage, backImage);
+      if (res.ok && res.data) {
+        setOcrData(res.data);
+        setValidation(res.validation ?? null);
+      } else {
+        setOcrData(null);
+        setValidation(res.validation ?? null);
+        setErrorMsg(res.error || "OCR failed. Try again!");
+      }
     } catch (err) {
       console.error(err);
-      alert("OCR failed. Try again!");
+      setErrorMsg("OCR failed. Try again!");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleCopyField = async (key: string, value: any) => {
+  const handleCopyField = async (key: string, value: unknown) => {
     try {
       const text = String(value ?? "");
       await navigator.clipboard.writeText(text);
@@ -85,7 +110,6 @@ export default function OcrPage() {
   };
 
   const handleReset = () => {
-    // revoke object URLs
     if (previewFront) {
       URL.revokeObjectURL(previewFront);
     }
@@ -98,6 +122,8 @@ export default function OcrPage() {
     setPreviewFront(null);
     setPreviewBack(null);
     setOcrData(null);
+    setValidation(null);
+    setErrorMsg(null);
     setLoading(false);
     setCopiedKey(null);
     setCopiedAll(false);
@@ -111,7 +137,7 @@ export default function OcrPage() {
     preview,
     file,
     onChange,
-    inputRef
+    inputRef,
   }: {
     type: "front" | "back";
     preview: string | null;
@@ -123,7 +149,10 @@ export default function OcrPage() {
 
     return (
       <div className="space-y-3">
-        <label htmlFor={inputId} className="block text-sm font-medium text-gray-700 uppercase tracking-wider">
+        <label
+          htmlFor={inputId}
+          className="block text-sm font-medium text-gray-700 uppercase tracking-wider"
+        >
           {type} Side
         </label>
 
@@ -223,6 +252,13 @@ export default function OcrPage() {
             </div>
           )}
 
+          {errorMsg && (
+            <div className="flex items-start gap-2.5 p-4 bg-red-50 border border-red-200 rounded-lg mb-6 text-red-800">
+              <XCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+              <div className="text-sm">{errorMsg}</div>
+            </div>
+          )}
+
           {/* Buttons: Process, Reset */}
           <div className="flex items-center justify-center gap-4">
             <button
@@ -254,10 +290,31 @@ export default function OcrPage() {
         {/* Results */}
         {ocrData && (
           <div className="bg-white rounded-lg border border-gray-200 p-8 mb-8">
-            <div className="mb-6 flex items-center justify-between">
+            <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
               <div>
-                <h2 className="text-xl font-medium text-gray-900 mb-2">Extraction Results</h2>
+                <h2 className="text-xl font-medium text-gray-900 mb-2">
+                  Extraction Results
+                </h2>
                 <p className="text-gray-600">Data extracted from uploaded documents</p>
+                {validation && (
+                  <div className="flex flex-wrap items-center gap-2 mt-3">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Aadhaar Card Verified
+                    </span>
+                    {validation.isSameAadhaar === true ? (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Front &amp; Back Same Aadhaar
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        Front &amp; Back Match Unconfirmed
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-3">
@@ -284,7 +341,9 @@ export default function OcrPage() {
                 <tbody>
                   {Object.entries(ocrData).map(([key, value]) => (
                     <tr key={key} className="border-b border-gray-200">
-                      <td className="px-4 py-2 font-medium text-gray-700 w-1/3 align-top">{key}</td>
+                      <td className="px-4 py-2 font-medium text-gray-700 w-1/3 align-top">
+                        {key}
+                      </td>
                       <td className="px-4 py-2 text-gray-800 align-top">
                         <div className="flex items-start gap-3">
                           <div className="flex-1 break-words">{String(value)}</div>
